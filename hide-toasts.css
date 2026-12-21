@@ -1,0 +1,5 @@
+/* Hide StealthWriter's own toast notifications (Sonner toaster, labelled "Notifications alt+T"). */
+section[aria-label^="Notifications"][aria-live],
+[data-sonner-toaster] {
+  display: none !important;
+}

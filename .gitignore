@@ -1,0 +1,9 @@
+# Left behind by "Pack extension" and by zipping the folder
+*.crx
+*.pem
+*.zip
+
+node_modules/
+
+# The author's own working note: kept on disk, not published
+/HANDOFF.md
