@@ -78,6 +78,7 @@ function steps(status) {
       done: stats.dashStart ? `${stats.dashesRemoved} of ${stats.dashStart} replaced` : 'Nothing to replace',
     }],
   ];
+  if (status.skipRed) rows[1] = null;
   if (!status.checkOriginal) rows[2] = null;
   return `<ol class="steps">${rows.map((row, i) => {
     if (!row) return '';
@@ -230,6 +231,35 @@ const startButton = (label) => `<div class="actions">${button('primary', label, 
 const checkButton = (style, label) =>
   `<div class="actions">${button(style, label, () => send('sw-start', { checkOriginal: true }), 'play')}</div>`;
 const hint = (text) => `<div class="hint">${esc(text)}</div>`;
+// With red sentences left, the next step can still go ahead without them: the user may prefer to
+// fix the last few by hand. One step at a time: dashes, then the unchanged sentences. A finished
+// run ('partial') has tried every dash, so any it could not remove do not hold back the check.
+function nextStepButton(status) {
+  const dashesTried = status.state === 'partial' && !status.checkOriginal;
+  let label = '';
+  const extra = { skipRed: true };
+  if (status.dashed && !dashesTried) {
+    label = `Remove dashes from ${plural(status.dashed, 'sentence')}`;
+  } else if (status.unchanged || !status.checkOriginal) {
+    label = status.unchanged ? `Replace ${plural(status.unchanged, 'unchanged sentence')}` : 'Check for unchanged sentences';
+    extra.checkOriginal = true;
+  }
+  return label && `<div class="actions">${button('primary', label, () => send('sw-start', extra), 'play')}</div>`;
+}
+// The button for the red sentences: red beside a next step, green when it is the only one.
+const redButton = (label, next) =>
+  `<div class="actions">${button(next ? 'danger' : 'primary', label, () => send('sw-start'), 'play')}</div>`;
+// What the last run did: one result a line, its number at the end. Zeros are dimmed.
+function runSummary({ stats: s = {}, checkOriginal, skipRed }) {
+  const rows = [
+    !skipRed && ['Red sentences fixed', s.fixed],
+    checkOriginal && ['Unchanged sentences replaced', s.replaced],
+    ['Dashes removed', s.dashesRemoved],
+    ['New alternatives requested', s.newAlts],
+  ].filter(Boolean);
+  return `<div class="summary run"><h3>This run</h3>${rows.map(([label, n = 0]) =>
+    `<div class="row${n ? '' : ' none'}"><span>${label}</span> <b>${n}</b></div>`).join(' ')}</div>`;
+}
 
 function showMain(status, page) {
   shownMain = true;
@@ -241,7 +271,6 @@ function showMain(status, page) {
 
   const red = status.total - status.green;
   const isLimit = /limit reached/i.test(status.message);
-  const retryNote = hint(`Up to ${MAX_RETRIES} new alternatives per sentence`);
   let pill, html;
 
   if (busy) {
@@ -266,13 +295,19 @@ function showMain(status, page) {
       + startButton('Humanize & fix'); // the step tracker appears once the run starts
   } else if (red && status.state === 'partial') {
     pill = ['bad', 'Incomplete'];
+    const next = nextStepButton(status);
     html = progress(status)
-      + `<div class="summary"><b>${plural(red, 'sentence')} stayed red</b> after ${MAX_RETRIES} rounds of new alternatives each. Running again often finds new options.</div>`
-      + startButton(`Try ${plural(red, 'red sentence')} again`);
+      + (status.skipRed
+        ? `<div class="summary"><b>${plural(red, 'red sentence')}</b> left. Click ${red === 1 ? 'it' : 'them'} on the page to fix by hand, or try again here.</div>`
+        : `<div class="summary"><b>${plural(red, 'sentence')} stayed red</b> after ${MAX_RETRIES} rounds of new alternatives each. Running again often finds new options.</div>`)
+      + runSummary(status)
+      + redButton(`Try ${plural(red, 'red sentence')} again`, next)
+      + next;
   } else if (red) {
     pill = ['ok', 'Ready'];
     const stopped = status.message === 'Stopped.' ? `<div class="summary">Stopped. <b>${plural(red, 'red sentence')}</b> left to fix.</div>` : '';
-    html = progress(status) + stopped + startButton(`Fix ${plural(red, 'red sentence')}`) + retryNote;
+    const next = nextStepButton(status);
+    html = progress(status) + stopped + redButton(`Fix ${plural(red, 'red sentence')}`, next) + next;
   } else if (status.unchanged && status.state !== 'done') {
     pill = ['ok', 'Ready'];
     html = progress(status) + checkButton('primary', `Replace ${plural(status.unchanged, 'unchanged sentence')}`)
@@ -283,16 +318,12 @@ function showMain(status, page) {
       + hint('Only swaps to green options without dashes');
   } else {
     pill = ['ok', 'Complete'];
-    const s = status.stats || {};
-    const ran = status.state === 'done';
-    const summary = ran
-      ? `<div class="summary">This run: <b>${s.fixed}</b> ${s.fixed === 1 ? 'sentence' : 'sentences'} fixed, ${status.checkOriginal ? `<b>${s.replaced || 0}</b> unchanged replaced, ` : ''}<b>${s.dashesRemoved}</b> ${s.dashesRemoved === 1 ? 'dash' : 'dashes'} removed, <b>${s.newAlts}</b> new alternative ${s.newAlts === 1 ? 'request' : 'requests'}.</div>`
-      : '';
+    const summary = status.state === 'done' ? runSummary(status) : '';
     const title = status.total === 1 ? 'Your sentence is green' : `All ${status.total} sentences are green`;
     const notes = [];
     if (status.unchanged) notes.push(status.unchanged === 1 ? '1 sentence still reads as the original.' : `${status.unchanged} sentences still read as the original.`);
     if (status.dashed) notes.push(status.dashed === 1 ? '1 sentence still contains dashes.' : `${status.dashed} sentences still contain dashes.`);
-    html = notice('ok', title, notes.join(' ') || (status.checkOriginal ? 'No red sentences, no unchanged sentences and no dashes left.' : 'No red sentences and no dashes left.'))
+    html = notice('ok', title, notes.join(' ') || (status.checkOriginal ? 'No red sentences, no dashes\nand no unchanged sentences left.' : 'No red sentences and no dashes left.'))
       + summary
       // Not checked for sentences still in their original wording: offer it, for when it matters.
       + (status.checkOriginal ? '' : checkButton('secondary', 'Check for unchanged sentences')

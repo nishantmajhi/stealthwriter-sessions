@@ -169,6 +169,41 @@ test('regression: a sentence that stays red whatever is chosen is given up on, n
   assert.deepEqual([end.state, end.stats.fixed, end.message], ['partial', 0, '1 sentence stayed red after 5 tries each.']);
 });
 
+test('regression: options that turn red once chosen do not keep the run from the dashes', async () => {
+  const dashed = `Green ${EM} dashed.`;
+  const { browser, tab, page } = onPage({
+    result: [red('Bad 0.'), ' ', green(dashed)],
+    alternatives: { [dashed]: [[['Option 1', 'Plain.', 'emerald']]] },
+  });
+  // The page takes each option, then colours its text red.
+  for (let i = 0; i < 50; i++) page.alternatives[`Bad ${i}.`] = [[['Option 1', `Bad ${i + 1}.`, 'emerald']]];
+  const draw = page.drawResult.bind(page);
+  page.drawResult = () => {
+    for (const s of page.result) if (/^Bad/.test(s.text)) s.color = 'red';
+    draw();
+  };
+  const end = await browser.run(tab);
+  assert.deepEqual(texts(page), ['Bad 5.', 'Plain.']);
+  assert.deepEqual([end.state, end.stats.fixed, end.stats.dashesRemoved], ['partial', 0, 1]);
+});
+
+test('skipRed leaves the red sentences and does the steps after them', async () => {
+  const dashed = `Green ${EM} dashed.`;
+  const same = 'This one came back unchanged.';
+  const { browser, tab, page } = onPage({
+    input: same,
+    result: [red('Bad.'), ' ', green(same), ' ', green(dashed)],
+    alternatives: {
+      'Bad.': [[['Option 1', 'Yes.', 'emerald']]],
+      [same]: [[['Original', same, 'emerald'], ['Option 1', 'New words.', 'emerald']]],
+      [dashed]: [[['Option 1', 'Plain.', 'emerald']]],
+    },
+  });
+  const end = await browser.run(tab, { skipRed: true, checkOriginal: true });
+  assert.deepEqual(texts(page), ['Bad.', 'New words.', 'Plain.']);
+  assert.deepEqual([end.state, end.message], ['partial', '1 red sentence left to fix.']);
+});
+
 // ---------- unchanged sentences ----------
 const LONG = 'This sentence came back as it was.';
 const unchangedPage = () => ({

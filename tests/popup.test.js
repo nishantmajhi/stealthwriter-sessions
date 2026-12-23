@@ -95,12 +95,12 @@ test('a used-up day shows the plan, the reset time and how long that is', async 
 
 test('a used-up day does not get in the way of fixing a result', async () => {
   const { popup } = await open({ result: [red('Bad.')], used: 10, limit: 10 });
-  assert.deepEqual(popup.labels, ['Fix 1 red sentence']);
+  assert.deepEqual(popup.labels, ['Fix 1 red sentence', 'Check for unchanged sentences']);
 });
 
 test('the button names what there is to do', async () => {
   const label = async (...result) => (await open({ result })).popup.labels;
-  assert.deepEqual(await label(red('Bad.'), red('Bad too.'), green('Fine.')), ['Fix 2 red sentences']);
+  assert.deepEqual(await label(red('Bad.'), red('Bad too.'), green('Fine.')), ['Fix 2 red sentences', 'Check for unchanged sentences']);
   assert.deepEqual(await label(green(`A ${EM} b.`), green('Fine.')), ['Remove dashes from 1 sentence']);
   assert.deepEqual(await label(green('Fine.')), ['Check for unchanged sentences']);
 });
@@ -120,7 +120,7 @@ test('it follows a run from the first step to the summary, and stays open', asyn
   seen(/1 of 2 sentences green 1 green 1 red Humanize text Done Fix red sentences Sentence 1 of 1 Remove dashes/);
   seen(/Sentence 1 of 1 . asking for new alternatives \(1\/5\)/);
   assert.equal(popup.pill, 'Complete');
-  assert.match(popup.text, /All 2 sentences are green No red sentences and no dashes left\. This run: 1 sentence fixed, 0 dashes removed, 1 new alternative request\./);
+  assert.match(popup.text, /All 2 sentences are green No red sentences and no dashes left\. This run Red sentences fixed 1 Dashes removed 0 New alternatives requested 1/);
 });
 
 test('Check for unchanged sentences adds that step to the run', async () => {
@@ -132,7 +132,7 @@ test('Check for unchanged sentences adds that step to the run', async () => {
   assert.match(popup.text, /Replace unchanged sentences/);
   await browser.finish();
   assert.equal(page.text, 'New words here now.');
-  assert.match(popup.text, /Your sentence is green No red sentences, no unchanged sentences and no dashes left\. This run: 0 sentences fixed, 1 unchanged replaced/);
+  assert.match(popup.text, /Your sentence is green No red sentences, no dashes and no unchanged sentences left\. This run Red sentences fixed 0 Unchanged sentences replaced 1 Dashes removed 0/);
   assert.deepEqual(popup.labels, []);
 });
 
@@ -143,7 +143,7 @@ test('Stop shows that it is stopping, then what is left', async () => {
   assert.deepEqual([popup.pill, popup.labels], ['Stopping', []]);
   await browser.finish();
   assert.match(popup.text, /Stopped\. 1 red sentence left to fix\./);
-  assert.deepEqual(popup.labels, ['Fix 1 red sentence']);
+  assert.deepEqual(popup.labels, ['Fix 1 red sentence', 'Check for unchanged sentences']);
 });
 
 test('sentences that stayed red can be tried again', async () => {
@@ -152,7 +152,46 @@ test('sentences that stayed red can be tried again', async () => {
   await browser.finish();
   assert.equal(popup.pill, 'Incomplete');
   assert.match(popup.text, /1 sentence stayed red after 5 rounds/);
-  assert.deepEqual(popup.labels, ['Try 1 red sentence again']);
+  assert.deepEqual(popup.labels, ['Try 1 red sentence again', 'Check for unchanged sentences']);
+});
+
+test('with red sentences left, dashes and unchanged sentences can go ahead without them', async () => {
+  const [dashed, same] = [`Green ${EM} dashed.`, 'This one came back as it was.'];
+  const { browser, page, popup } = await open({
+    input: same, result: [red('Bad.'), ' ', red('Worse.'), ' ', green(dashed), ' ', green(same)],
+    alternatives: {
+      [dashed]: [[['Option 1', 'Plain.', 'emerald']]],
+      [same]: [[['Original', same, 'emerald'], ['Option 1', 'New words here now.', 'emerald']]],
+    },
+  });
+  // One next step at a time, in green beside a red Fix button.
+  assert.deepEqual(popup.labels, ['Fix 2 red sentences', 'Remove dashes from 1 sentence']);
+  const styles = () => [...popup.html.matchAll(/class="btn (\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(styles(), ['danger', 'primary']);
+  await popup.press('Remove dashes from 1 sentence');
+  assert.doesNotMatch(popup.text, /Fix red sentences/);
+  await browser.finish();
+  assert.equal(page.text, `Bad. Worse. Plain. ${same}`);
+  assert.match(popup.text, /2 red sentences left\..*This run Dashes removed 1 New/);
+  assert.deepEqual(popup.labels, ['Try 2 red sentences again', 'Check for unchanged sentences']);
+  await popup.press('Check for unchanged sentences');
+  await browser.finish();
+  assert.equal(page.text, 'Bad. Worse. Plain. New words here now.');
+  assert.deepEqual(popup.labels, ['Try 2 red sentences again']);
+  assert.deepEqual(styles(), ['primary']);
+});
+
+test('a dash that could not be removed does not hold back the unchanged check', async () => {
+  const dashed = `Green ${EM} dashed.`;
+  const { browser, popup } = await open({
+    result: [red('Bad.'), ' ', green(dashed)], alternatives: { [dashed]: [[['Option 1', 'No.', 'red']]] },
+  });
+  await popup.press('Remove dashes from 1 sentence');
+  await browser.finish();
+  assert.deepEqual(popup.labels, ['Try 1 red sentence again', 'Check for unchanged sentences']);
+  await popup.press('Check for unchanged sentences');
+  await browser.finish();
+  assert.deepEqual(popup.labels, ['Try 1 red sentence again', 'Remove dashes from 1 sentence']);
 });
 
 test('a run that failed says why and can be tried again; the daily limit cannot', async () => {

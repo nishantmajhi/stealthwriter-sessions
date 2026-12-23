@@ -19,7 +19,8 @@ result until every sentence is green:
    window and picks a green option. It never picks "Original", or an option
    that is a copy of the Original's text. When no green option is offered,
    it clicks "New alternatives" and looks again, up to 5 times per sentence.
-   A sentence that is still red after that is left as it is, and counted.
+   A sentence that is still red after that is left as it is, and counted,
+   and the run goes on to the next steps.
 3. **Replace unchanged sentences** (only for Magic ReWrite text from
    Extract Highlighted). A green sentence of 4 or more words that still
    reads exactly like your input is swapped for a green rewrite. Shorter
@@ -65,8 +66,8 @@ and click the extension's icon. The popup checks the page and shows one of:
 | No text detected | The input box is empty. **Paste from clipboard** fills it. |
 | Daily humanization limit reached | Your plan's runs for today are used up. Shows when they reset. |
 | Result is empty | **Humanize & fix** humanizes first, then fixes the result. |
-| Fix N red sentences | There is a result with red sentences. |
-| Try N red sentences again | The last run left some red. Running again often finds new options. |
+| Fix N red sentences | There is a result with red sentences. The green button below it does the next step and leaves the red sentences as they are: **Remove dashes** while there are any, then **Check for unchanged sentences**. |
+| Try N red sentences again | The last run left some red. Running again often finds new options. The green button below it does the next step without them; dashes the last run could not remove do not hold back the check. |
 | Replace N unchanged sentences | A run that was looking for unchanged sentences ended before it had replaced them all. |
 | Remove dashes from N sentences | Green sentences that still contain an em or en dash. |
 | All N sentences are green | Nothing left to do. If the run skipped the unchanged-sentence step, **Check for unchanged sentences** runs it now. |

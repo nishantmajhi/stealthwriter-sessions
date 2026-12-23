@@ -21,8 +21,9 @@
 
   // phase: which run step is active ('humanize' | 'fix' | 'dashes' | null).
   // step: progress inside that phase; stats: totals for the summary shown after a run.
+  // skipRed: this run leaves red sentences alone and only does the steps after them.
   const freshRun = () => ({
-    phase: null, humanized: false,
+    phase: null, humanized: false, skipRed: false,
     step: { index: 0, of: 0, attempt: 0 },
     stats: { fixed: 0, replaced: 0, dashesRemoved: 0, newAlts: 0, redStart: 0, unchangedStart: 0, dashStart: 0 },
   });
@@ -335,40 +336,44 @@
     findAlternative(span, (d) => greenOptions(d).find((o) => !hasDash(o.text)), 'No dash-free green option');
 
   // Returns the finished status. `force` humanizes even over an existing result; `notify: false`
-  // leaves the system notification to the caller; `checkOriginal` adds the unchanged-sentence step.
-  async function run({ force = false, notify = true, checkOriginal = false } = {}) {
+  // leaves the system notification to the caller; `checkOriginal` adds the unchanged-sentence step;
+  // `skipRed` goes straight to the steps after the red sentences.
+  async function run({ force = false, notify = true, checkOriginal = false, skipRed = false } = {}) {
     if (isRunning()) return null;
     stopRequested = false;
-    report({ state: 'running', message: 'Starting...', skipped: 0, checkOriginal, ...freshRun() });
+    report({ state: 'running', message: 'Starting...', skipped: 0, checkOriginal, ...freshRun(), skipRed });
     try {
       await humanizeIfEmpty(force);
 
       const skipped = new Set();
       const redCount = () => sentenceSpans(getResultCard()).filter((s) => !isGreen(s)).length;
-      const redLike = (text) =>
-        sentenceSpans(getResultCard()).filter((s) => !isGreen(s) && s.textContent.trim() === text).length;
-      const stayedRed = new Map(); // sentence -> how often a green option was chosen and it is still red
-      status.stats.redStart = redCount();
-      report({ phase: 'fix', step: { index: 0, of: status.stats.redStart, attempt: 0 } });
-      while (true) {
+      // Place in the result -> how often a green option was chosen there and it is still red. By
+      // place, not by text: the page can take an option and then colour its new text red.
+      const stayedRed = new Map();
+      status.stats.redStart = skipRed ? 0 : redCount();
+      if (!skipRed) report({ phase: 'fix', step: { index: 0, of: status.stats.redStart, attempt: 0 } });
+      while (!skipRed) {
         if (stopRequested) throw new Error('stopped');
-        const todo = sentenceSpans(getResultCard()).filter((s) => !isGreen(s) && !skipped.has(s.textContent.trim()));
+        const spans = sentenceSpans(getResultCard());
+        const todo = spans.filter((s) => !isGreen(s) && !skipped.has(s.textContent.trim()));
         if (!todo.length) break;
         report({
           message: `Fixing red sentence (${todo.length} left)...`,
           step: { ...status.step, index: status.step.index + 1, attempt: 0 },
         });
         const text = todo[0].textContent.trim();
-        const before = redLike(text);
+        const place = spans.indexOf(todo[0]);
+        const before = redCount();
         const chosen = await fixSentence(todo[0]);
-        if (chosen && redLike(text) < before) {
+        if (chosen && redCount() < before) {
           status.stats.fixed++;
           continue;
         }
-        // Chosen, but the page did not take it: worth trying again, though not for ever.
-        if (chosen) stayedRed.set(text, (stayedRed.get(text) || 0) + 1);
-        if (!chosen || stayedRed.get(text) >= MAX_RETRIES) {
-          skipped.add(text);
+        // Chosen, but it is still red: worth trying again, though not for ever.
+        if (chosen) stayedRed.set(place, (stayedRed.get(place) || 0) + 1);
+        if (!chosen || stayedRed.get(place) >= MAX_RETRIES) {
+          const now = sentenceSpans(getResultCard())[place];
+          skipped.add(chosen && now ? now.textContent.trim() : text);
           report({ skipped: skipped.size });
         }
       }
@@ -414,17 +419,18 @@
       status.phase = null;
 
       report({});
+      const d = status.dashed;
+      const u = status.unchanged;
+      const dashNote = d ? ` ${d} still ${d === 1 ? 'contains' : 'contain'} dashes.` : '';
+      const sameNote = u ? ` ${plural(u, 'sentence')} still ${u === 1 ? 'reads' : 'read'} as the original.` : '';
       if (status.green === status.total) {
-        const d = status.dashed;
-        const u = status.unchanged;
-        const dashNote = d ? ` ${d} still ${d === 1 ? 'contains' : 'contain'} dashes.` : '';
-        const sameNote = u ? ` ${plural(u, 'sentence')} still ${u === 1 ? 'reads' : 'read'} as the original.` : '';
         report({ state: 'done', message: `All ${status.total} sentences are green.${sameNote}${dashNote}` });
       } else {
-        report({
-          state: 'partial',
-          message: `${plural(status.total - status.green, 'sentence')} stayed red after ${MAX_RETRIES} tries each.`,
-        });
+        const red = status.total - status.green;
+        const redNote = skipRed
+          ? `${plural(red, 'red sentence')} left to fix.`
+          : `${plural(red, 'sentence')} stayed red after ${MAX_RETRIES} tries each.`;
+        report({ state: 'partial', message: `${redNote}${sameNote}${dashNote}` });
       }
     } catch (e) {
       closeDialog();
@@ -635,7 +641,7 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (msg.type === 'sw-start' && !jobActive) run({ checkOriginal: !!msg.checkOriginal });
+    if (msg.type === 'sw-start' && !jobActive) run({ checkOriginal: !!msg.checkOriginal, skipRed: !!msg.skipRed });
     if (msg.type === 'sw-stop' && isBusy()) {
       stopRequested = true;
       report({ state: 'stopping', message: 'Stopping...' });
